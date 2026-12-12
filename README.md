@@ -75,6 +75,7 @@ bin/ingest migrate                             # applies db/migrations/*.sql, se
 bin/ingest sites import --csv data/sites.csv   # the 50 Phase-0 sites
 ```
 `scripts/pg.sh stop|status|start` controls the server. `.env` needs `AIRNOW_API_KEY` (and `OPENAQ_API_KEY` for OpenAQ sites).
+Optional DB settings for a hosted Postgres (defaults keep the local behaviour): `PLUME_DB_ADMIN_USER` (plume_admin), `PLUME_DB_APP_USER` (plume_app), `PLUME_DB_SSLMODE` (prefer; use `require` when hosted). The first connection is retried ~5 times over ~10 s so a scale-to-zero database can wake up. Caveat: the migrations create and `GRANT` to a role literally named `plume_app`, so a different `PLUME_DB_APP_USER` must already exist with equivalent grants (`ingest migrate` warns).
 
 ## Run a backfill
 ```bash

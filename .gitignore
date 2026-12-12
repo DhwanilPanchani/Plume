@@ -2,6 +2,11 @@
 .env.*
 data/*
 !data/sites.csv
+# the production model (small LightGBM text dumps): CURRENT + v1 only; other versions/experiments stay local
+!data/models/
+data/models/*
+!data/models/CURRENT
+!data/models/v1/
 outputs/
 .venv/
 envs/

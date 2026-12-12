@@ -1,0 +1,95 @@
+# Live refresh: ingest what is new (AirNow/OpenAQ observations + HRRR-Smoke runs), then forecast every active site and
+# evaluate alert rules:   ingest migrate -> ingest catchup -> forecast run
+#
+# Manual only for now. INTENDED CADENCE once hosting exists (uncomment the `schedule:` block below): four times a day, each
+# ~90 minutes after HRRR's 00/06/12/18Z cycles (ingest.HRRRPublishLag also refuses to fetch a run younger than 90 min):
+#   01:30, 07:30, 13:30, 19:30 UTC
+#
+# Prerequisites (one-time, manual; not done by this workflow): a Postgres+PostGIS database reachable from GitHub runners with
+# the database already created, the repository secrets listed under `env:` below, and a tenant plus sites
+# (`bin/ingest tenants add --name default`, `bin/ingest sites import --csv data/sites.csv`).
+name: live-refresh
+
+on:
+  workflow_dispatch:
+  # schedule:
+  #   - cron: "30 1,7,13,19 * * *"   # 01:30, 07:30, 13:30, 19:30 UTC
+
+permissions:
+  contents: read
+
+concurrency:        # never run two refreshes at once: they would race on the same ingest_log / forecasts rows
+  group: live-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash   # GitHub's bash invocation is `bash --noprofile --norc -eo pipefail`: any failing command fails the step
+    env:
+      # Discrete settings, exactly the variables internal/config/config.go reads (it builds the connection string itself).
+      PLUME_DB_HOST: ${{ secrets.PLUME_DB_HOST }}
+      PLUME_DB_PORT: ${{ secrets.PLUME_DB_PORT }}
+      PLUME_DB_NAME: ${{ secrets.PLUME_DB_NAME }}
+      PLUME_DB_ADMIN_PASSWORD: ${{ secrets.PLUME_DB_ADMIN_PASSWORD }}
+      PLUME_DB_APP_PASSWORD: ${{ secrets.PLUME_DB_APP_PASSWORD }}
+      AIRNOW_API_KEY: ${{ secrets.AIRNOW_API_KEY }}
+      OPENAQ_API_KEY: ${{ secrets.OPENAQ_API_KEY }}
+    steps:
+      - name: Check required secrets are set (names only, values are never printed)
+        run: |
+          missing=0
+          for v in PLUME_DB_HOST PLUME_DB_PORT PLUME_DB_NAME PLUME_DB_ADMIN_PASSWORD PLUME_DB_APP_PASSWORD AIRNOW_API_KEY OPENAQ_API_KEY; do
+            if [ -z "${!v:-}" ]; then echo "::error::secret $v is not set"; missing=1; fi
+          done
+          exit $missing
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache the Python virtualenv (keyed on the lock file)
+        id: venv-cache
+        uses: actions/cache@v4
+        with:
+          path: .venv
+          key: venv-${{ runner.os }}-py3.12-${{ hashFiles('spike/requirements.lock.txt') }}
+
+      - name: Install pinned Python dependencies
+        if: steps.venv-cache.outputs.cache-hit != 'true'
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --no-input -r spike/requirements.lock.txt
+
+      - name: Check the Python stack imports (LightGBM + eccodes + herbie)
+        run: .venv/bin/python -c "import lightgbm, eccodes, zarr, herbie; print('python deps ok')"
+
+      - name: Build bin/ingest and bin/forecast
+        run: |
+          mkdir -p bin
+          go build -o bin/ingest ./cmd/ingest
+          go build -o bin/forecast ./cmd/forecast
+          test -f data/models/CURRENT   # the committed production model (data/models/CURRENT + v1/)
+
+      - name: Apply migrations
+        run: bin/ingest migrate
+
+      - name: Catch up ingestion (last 2 UTC days through today)
+        run: |
+          end=$(date -u +%F)
+          start=$(date -u -d '2 days ago' +%F)
+          echo "catchup $start .. $end"
+          bin/ingest catchup --start "$start" --end "$end"
+
+      - name: Forecast every active site and evaluate alerts
+        run: bin/forecast run

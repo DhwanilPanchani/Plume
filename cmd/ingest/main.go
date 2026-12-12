@@ -12,8 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"plume/db"
 	"plume/internal/airnow"
 	"plume/internal/config"
@@ -59,7 +57,7 @@ func logf(format string, a ...any) {
 func parseDate(s string) (time.Time, error) { return time.Parse("2006-01-02", s) }
 
 func resolveTenant(ctx context.Context, cfg *config.Config, name string) (string, error) {
-	conn, err := pgx.Connect(ctx, cfg.DSN("admin")) // tenant directory lookup needs to see all tenants
+	conn, err := store.Connect(ctx, cfg.DSN("admin")) // tenant directory lookup needs to see all tenants
 	if err != nil {
 		return "", err
 	}
@@ -109,17 +107,20 @@ func run(ctx context.Context, cmd string, args []string) (int, error) {
 
 	switch cmd {
 	case "migrate":
-		conn, err := pgx.Connect(ctx, cfg.DSN("admin"))
+		conn, err := store.Connect(ctx, cfg.DSN("admin"))
 		if err != nil {
 			return 1, fmt.Errorf("connect admin: %w (is postgres running? scripts/pg.sh start)", err)
 		}
 		defer conn.Close(ctx)
+		if cfg.DBAppUser != "plume_app" {
+			logf("WARN PLUME_DB_APP_USER=%q: the migrations create and GRANT to a role named plume_app. %q must already exist with equivalent grants (or be a member of plume_app); migrate does not rewrite them.", cfg.DBAppUser, cfg.DBAppUser)
+		}
 		applied, err := db.Migrate(ctx, conn)
 		if err != nil {
 			return 1, err
 		}
-		if pw := appPassword(cfg); pw != "" { // from .env; set every run so rotation = edit .env + migrate
-			if err := db.SetAppPassword(ctx, conn, pw); err != nil {
+		if pw := cfg.AppPassword(); pw != "" { // from .env; set every run so rotation = edit .env + migrate
+			if err := db.SetAppPassword(ctx, conn, cfg.DBAppUser, pw); err != nil {
 				return 1, err
 			}
 		}
@@ -129,7 +130,7 @@ func run(ctx context.Context, cmd string, args []string) (int, error) {
 		if sub != "add" || *name == "" {
 			return 2, fmt.Errorf("usage: tenants add --name N")
 		}
-		conn, err := pgx.Connect(ctx, cfg.DSN("admin"))
+		conn, err := store.Connect(ctx, cfg.DSN("admin"))
 		if err != nil {
 			return 1, err
 		}
@@ -225,18 +226,6 @@ func run(ctx context.Context, cmd string, args []string) (int, error) {
 		return 0, nil
 	}
 	return 2, fmt.Errorf("unknown command %q\n%s", cmd, usage)
-}
-
-func appPassword(cfg *config.Config) string {
-	// DSN("app") embeds the password; recover it without logging by parsing the URL.
-	u := cfg.DSN("app")
-	if i := strings.Index(u, "://plume_app:"); i >= 0 {
-		rest := u[i+len("://plume_app:"):]
-		if j := strings.Index(rest, "@"); j >= 0 {
-			return rest[:j]
-		}
-	}
-	return ""
 }
 
 func parseLeads(s string) (out []int) {

@@ -35,7 +35,39 @@ type Ingestor struct {
 	Quarantined      int
 	// SiteFilter, when non-zero, restricts observation ingest to one site and disables ingest_log completeness marking.
 	SiteFilter int64
+	// Now is the clock (tests inject one); nil means time.Now.
+	Now func() time.Time
 }
+
+const (
+	// HRRRPublishLag is how long after its nominal cycle time a run is considered published. Earlier runs are neither fetched
+	// nor recorded as failed (they are simply not due yet), so a scheduled job can't race an incomplete upload.
+	HRRRPublishLag = 90 * time.Minute
+	// ObsDaySettle is how long after a UTC day ends before its observations are treated as complete: AirNow posts the last
+	// hours late. Until then the day is re-fetched on every catchup and never recorded as done in ingest_log.
+	ObsDaySettle = 2 * time.Hour
+)
+
+func (in *Ingestor) now() time.Time {
+	if in.Now != nil {
+		return in.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// obsDayComplete reports whether UTC day d has fully passed (plus ObsDaySettle), i.e. its observations can be cached as done.
+func obsDayComplete(d, now time.Time) bool {
+	return !now.UTC().Before(day(d).AddDate(0, 0, 1).Add(ObsDaySettle))
+}
+
+// obsDayDone reports whether a day can be skipped: it was logged ok AND has fully passed. An "ok" logged before the day
+// ended (older versions did this) is therefore ignored and the day is fetched again.
+func obsDayDone(status string, d, now time.Time) bool {
+	return status == "ok" && obsDayComplete(d, now)
+}
+
+// runPublished reports whether the HRRR run with nominal time r is old enough to have been published.
+func runPublished(r, now time.Time) bool { return !now.Before(r.Add(HRRRPublishLag)) }
 
 // ErrBudget is returned when the per-invocation download budget is spent; callers stop and report instead of continuing.
 func (in *Ingestor) budgetErr(where string) error {
@@ -86,12 +118,17 @@ func (in *Ingestor) Observations(ctx context.Context, start, end time.Time, forc
 	if err != nil {
 		return err
 	}
+	now := in.now()
 	for _, d := range Days(start.AddDate(0, 0, -1), end.AddDate(0, 0, 1)) {
 		ds := d.Format("2006-01-02")
+		if d.After(day(now)) {
+			continue // a day that has not started has no observations; don't fetch (or cache) an empty one
+		}
+		complete := obsDayComplete(d, now)
 		if in.BytesLeft <= 0 {
 			return in.budgetErr("observations " + ds)
 		}
-		if len(an) > 0 && (force || (in.SiteFilter == 0 && done["airnow|"+ds] != "ok")) {
+		if len(an) > 0 && (force || (in.SiteFilter == 0 && !obsDayDone(done["airnow|"+ds], d, now))) {
 			rows, nbytes, err := in.AirNow.Day(ctx, d)
 			in.Spend(int64(nbytes))
 			if err != nil {
@@ -119,13 +156,15 @@ func (in *Ingestor) Observations(ctx context.Context, start, end time.Time, forc
 				if err != nil {
 					return err
 				}
-				in.logDay(ctx, "airnow|"+ds, "ok", fmt.Sprintf("%d rows, %d bytes", n, nbytes))
-				in.Log("obs airnow %s: %d rows upserted (%.1f MB fetched)", ds, n, float64(nbytes)/1e6)
+				// the current (still-filling) day is stored but recorded as "partial", never "ok", so the next catchup re-fetches it
+				// (and any "ok" an older version wrote for it is overwritten)
+				in.logDay(ctx, "airnow|"+ds, map[bool]string{true: "ok", false: "partial"}[complete], fmt.Sprintf("%d rows, %d bytes", n, nbytes))
+				in.Log("obs airnow %s: %d rows upserted (%.1f MB fetched)%s", ds, n, float64(nbytes)/1e6, map[bool]string{true: "", false: " [day not over: will be re-fetched]"}[complete])
 			}
 		}
 		for _, s := range oa {
 			key := "openaq|" + s.ExternalID + "|" + ds
-			if !force && in.SiteFilter == 0 && done[key] == "ok" {
+			if !force && in.SiteFilter == 0 && obsDayDone(done[key], d, now) {
 				continue
 			}
 			if in.BytesLeft <= 0 {
@@ -147,7 +186,7 @@ func (in *Ingestor) Observations(ctx context.Context, start, end time.Time, forc
 			if err != nil {
 				return err
 			}
-			_ = in.St.LogDone(ctx, "obs-day", key, "ok", fmt.Sprintf("%d rows", n))
+			_ = in.St.LogDone(ctx, "obs-day", key, map[bool]string{true: "ok", false: "partial"}[complete], fmt.Sprintf("%d rows", n))
 		}
 	}
 	return nil
@@ -191,9 +230,14 @@ func (in *Ingestor) HRRR(ctx context.Context, start, end time.Time, o HRRROpts) 
 	if err != nil {
 		return err
 	}
+	now := in.now()
 	for _, d := range Days(start, end) {
 		var reqs []hrrr.Req
 		for _, r := range Runs(d) {
+			if !runPublished(r, now) {
+				in.Log("hrrr %s: not due yet (published ~%s after the cycle); skipping, not marked failed", r.Format("2006-01-02 15Z"), HRRRPublishLag)
+				continue
+			}
 			for _, l := range o.Leads {
 				if st := status[store.RunKey(r, l)]; !o.Force && (st == "ok" || st == "quarantined") {
 					continue
@@ -387,8 +431,12 @@ func (in *Ingestor) Missing(ctx context.Context, start, end time.Time, leads []i
 	if err != nil {
 		return nil, 0, err
 	}
+	now := in.now()
 	for _, d := range Days(start.AddDate(0, 0, -1), end.AddDate(0, 0, 1)) {
-		if done["airnow|"+d.Format("2006-01-02")] != "ok" {
+		if d.After(day(now)) {
+			continue
+		}
+		if !obsDayDone(done["airnow|"+d.Format("2006-01-02")], d, now) {
 			obsDays = append(obsDays, d.Format("2006-01-02"))
 		}
 	}
@@ -398,6 +446,9 @@ func (in *Ingestor) Missing(ctx context.Context, start, end time.Time, leads []i
 	}
 	for _, d := range Days(start, end) {
 		for _, r := range Runs(d) {
+			if !runPublished(r, now) {
+				continue
+			}
 			for _, l := range leads {
 				if s := st[store.RunKey(r, l)]; s != "ok" && s != "quarantined" {
 					runs++

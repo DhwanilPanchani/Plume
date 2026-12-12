@@ -16,6 +16,8 @@ type Config struct {
 	AirNowKey              string
 	OpenAQKey              string
 	DBHost, DBPort, DBName string
+	DBAdminUser, DBAppUser string // login role names (defaults plume_admin / plume_app)
+	DBSSLMode              string // libpq sslmode (default "prefer", pgx's own default; use "require" for hosted Postgres)
 	adminPW, appPW         string
 	ZarrRoot               string // rolling raster cache (local disk only)
 	RawDir                 string
@@ -76,7 +78,14 @@ func Load(root string) (*Config, error) {
 	if mb <= 0 {
 		mb = 2000
 	}
+	sslmode := get("PLUME_DB_SSLMODE", "prefer")
+	switch sslmode {
+	case "disable", "allow", "prefer", "require", "verify-ca", "verify-full":
+	default:
+		return nil, fmt.Errorf("PLUME_DB_SSLMODE %q is not one of disable|allow|prefer|require|verify-ca|verify-full", sslmode)
+	}
 	return &Config{
+		DBAdminUser: get("PLUME_DB_ADMIN_USER", "plume_admin"), DBAppUser: get("PLUME_DB_APP_USER", "plume_app"), DBSSLMode: sslmode,
 		Root: root, AirNowKey: get("AIRNOW_API_KEY", ""), OpenAQKey: get("OPENAQ_API_KEY", ""),
 		DBHost: get("PLUME_DB_HOST", "127.0.0.1"), DBPort: get("PLUME_DB_PORT", "54329"), DBName: get("PLUME_DB_NAME", "plume"),
 		adminPW: get("PLUME_DB_ADMIN_PASSWORD", ""), appPW: get("PLUME_DB_APP_PASSWORD", ""),
@@ -87,15 +96,18 @@ func Load(root string) (*Config, error) {
 	}, nil
 }
 
-// DSN returns a connection string for role "admin" (plume_admin, migrations only) or "app" (plume_app, subject to RLS).
-// The result contains a password: never log it.
+// DSN returns a connection string for role "admin" (PLUME_DB_ADMIN_USER, default plume_admin: migrations only) or "app"
+// (PLUME_DB_APP_USER, default plume_app: subject to RLS). The result contains a password: never log it.
 func (c *Config) DSN(role string) string {
-	user, pw, db := "plume_app", c.appPW, c.DBName
+	user, pw, db := c.DBAppUser, c.appPW, c.DBName
 	if role == "admin" {
-		user, pw = "plume_admin", c.adminPW
+		user, pw = c.DBAdminUser, c.adminPW
 	}
-	return (&url.URL{Scheme: "postgres", User: url.UserPassword(user, pw), Host: c.DBHost + ":" + c.DBPort, Path: "/" + db}).String()
+	return (&url.URL{Scheme: "postgres", User: url.UserPassword(user, pw), Host: c.DBHost + ":" + c.DBPort, Path: "/" + db, RawQuery: "sslmode=" + c.DBSSLMode}).String()
 }
+
+// AppPassword is the app role's password (for `ingest migrate` to set it); never log it.
+func (c *Config) AppPassword() string { return c.appPW }
 
 // DSNFor is DSN against another database name (used by tests to create scratch databases).
 func (c *Config) DSNFor(role, db string) string {

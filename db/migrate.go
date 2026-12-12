@@ -58,10 +58,10 @@ func Migrate(ctx context.Context, conn *pgx.Conn) (applied []string, err error) 
 	return applied, nil
 }
 
-// SetAppPassword sets the plume_app login password (role is created by migration 0001 without one).
-func SetAppPassword(ctx context.Context, conn *pgx.Conn, pw string) error {
+// SetAppPassword sets the app role's login password (default role plume_app is created by migration 0001 without one).
+func SetAppPassword(ctx context.Context, conn *pgx.Conn, role, pw string) error {
 	var stmt string
-	if err := conn.QueryRow(ctx, `SELECT format('ALTER ROLE plume_app PASSWORD %L', $1::text)`, pw).Scan(&stmt); err != nil {
+	if err := conn.QueryRow(ctx, `SELECT format('ALTER ROLE %I PASSWORD %L', $1::text, $2::text)`, role, pw).Scan(&stmt); err != nil {
 		return err
 	}
 	_, err := conn.Exec(ctx, stmt)

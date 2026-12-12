@@ -99,7 +99,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 	if err != nil {
 		return err
 	}
-	conn, err := pgx.Connect(ctx, cfg.DSN("admin")) // tenant directory lookup only
+	conn, err := store.Connect(ctx, cfg.DSN("admin")) // tenant directory lookup only
 	if err != nil {
 		return fmt.Errorf("db: %w (scripts/pg.sh start)", err)
 	}

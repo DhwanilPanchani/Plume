@@ -424,3 +424,101 @@ func TestObservationDownloadsStopAtBudget(t *testing.T) {
 		t.Fatalf("must stop after the request that overspent, made %d requests", hits)
 	}
 }
+
+// An observation day is only cached as done once it has fully passed: the current day is re-fetched on every catchup, a prior
+// complete day is fetched once and then skipped, and a day that has not started is not fetched at all.
+func TestCurrentObservationDayIsNeverCachedAsDone(t *testing.T) {
+	f := setup(t, "hrrr_2021_like.grib2", false)
+	ctx := context.Background()
+	hits := map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits[r.URL.Query().Get("startDate")[:10]]++
+		fmt.Fprint(w, `[{"Latitude":39.2,"Longitude":-121.0,"UTC":"2023-08-20T05:00","Value":9.5,"FullAQSCode":"P","SiteName":"peak"}]`)
+	}))
+	defer srv.Close()
+	f.in.AirNow = &airnow.Client{BaseURL: srv.URL, Key: "k"}
+	clock := time.Date(2023, 8, 20, 15, 0, 0, 0, time.UTC)
+	f.in.Now = func() time.Time { return clock }
+	d := time.Date(2023, 8, 20, 0, 0, 0, 0, time.UTC)
+	statuses := func() map[string]string {
+		m, err := f.st.LogStatuses(ctx, "obs-day")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	// pre-existing bad state from the old behaviour: the current day wrongly recorded as ok
+	_ = f.st.LogDone(ctx, "obs-day", "airnow|2023-08-20", "ok", "legacy")
+
+	if err := f.in.Observations(ctx, d, d, false); err != nil { // fetches 08-19 (complete), 08-20 (current); 08-21 is in the future
+		t.Fatal(err)
+	}
+	if hits["2023-08-19"] != 1 || hits["2023-08-20"] != 1 || hits["2023-08-21"] != 0 {
+		t.Fatalf("first catchup: want 08-19 x1, 08-20 x1, 08-21 x0 (future), got %v", hits)
+	}
+	if st := statuses(); st["airnow|2023-08-19"] != "ok" || st["airnow|2023-08-20"] == "ok" {
+		t.Fatalf("complete day must be marked ok and the current day must not be: %v", st)
+	}
+	if err := f.in.Observations(ctx, d, d, false); err != nil {
+		t.Fatal(err)
+	}
+	if hits["2023-08-19"] != 1 {
+		t.Fatalf("a prior complete day must be skipped on the next catchup, fetched %d times", hits["2023-08-19"])
+	}
+	if hits["2023-08-20"] != 2 {
+		t.Fatalf("the same-day re-fetch must still happen, current day fetched %d times", hits["2023-08-20"])
+	}
+	if md, _, err := f.in.Missing(ctx, d, d, nil); err != nil || len(md) != 1 || md[0] != "2023-08-20" {
+		t.Fatalf("Missing must list only the current day, got %v err=%v", md, err)
+	}
+	// the day ends; once settled it is fetched one last time, cached, and then skipped
+	clock = time.Date(2023, 8, 21, 3, 0, 0, 0, time.UTC)
+	if err := f.in.Observations(ctx, d, d, false); err != nil {
+		t.Fatal(err)
+	}
+	if hits["2023-08-20"] != 3 || statuses()["airnow|2023-08-20"] != "ok" {
+		t.Fatalf("after the day ends it must be fetched and marked ok (hits=%v)", hits)
+	}
+	if err := f.in.Observations(ctx, d, d, false); err != nil {
+		t.Fatal(err)
+	}
+	if hits["2023-08-20"] != 3 {
+		t.Fatalf("a completed day must now be skipped, got %d fetches", hits["2023-08-20"])
+	}
+}
+
+// HRRR runs younger than HRRRPublishLag are not attempted and not recorded as failed; they are picked up once due.
+func TestHRRRRunsAreNotAttemptedBeforeThePublishLag(t *testing.T) {
+	f := setup(t, "hrrr_2021_like.grib2", false)
+	ctx := context.Background()
+	d := time.Date(2021, 8, 10, 0, 0, 0, 0, time.UTC)
+	opts := ingest.HRRROpts{Leads: []int{1, 3, 6, 12}}
+	runs := func(where string) (n float64) { return queryOne(t, f, `SELECT count(*) FROM hrrr_runs WHERE `+where) }
+
+	f.in.Now = func() time.Time { return d.Add(7 * time.Hour) } // 00Z is due (06:30); 06Z is not (07:30)
+	if err := f.in.HRRR(ctx, d, d, opts); err != nil {
+		t.Fatal(err)
+	}
+	if n := runs(`run_ts = '2021-08-10 00:00+00' AND status='ok'`); n != 4 {
+		t.Fatalf("00Z leads should be ingested, got %v/4", n)
+	}
+	if n := runs(`run_ts > '2021-08-10 00:00+00'`); n != 0 {
+		t.Fatalf("runs that are not yet due must leave NO row (not even 'failed'), got %v", n)
+	}
+	if _, nr, err := f.in.Missing(ctx, d, d, opts.Leads); err != nil || nr != 0 {
+		t.Fatalf("not-yet-due runs are not 'missing': got %d err=%v", nr, err)
+	}
+	f.in.Now = func() time.Time { return d.Add(7*time.Hour + 30*time.Minute) } // exactly cycle + 90 min for 06Z
+	if _, nr, _ := f.in.Missing(ctx, d, d, opts.Leads); nr != 4 {
+		t.Fatalf("06Z becomes missing at cycle+90m, got %d", nr)
+	}
+	if err := f.in.HRRR(ctx, d, d, opts); err != nil {
+		t.Fatal(err)
+	}
+	if n := runs(`run_ts = '2021-08-10 06:00+00' AND status='ok'`); n != 4 {
+		t.Fatalf("06Z leads should be ingested once due, got %v/4", n)
+	}
+	if n := runs(`run_ts >= '2021-08-10 12:00+00'`); n != 0 {
+		t.Fatalf("12Z/18Z still not due, got %v rows", n)
+	}
+}

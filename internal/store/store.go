@@ -32,11 +32,26 @@ type Feature struct {
 type Store struct{ Pool *pgxpool.Pool }
 
 func New(ctx context.Context, dsn string) (*Store, error) {
-	p, err := pgxpool.New(ctx, dsn)
+	p, err := retryConnect(ctx, func() (*pgxpool.Pool, error) {
+		p, err := pgxpool.New(ctx, dsn)
+		if err != nil {
+			return nil, err
+		}
+		if err := p.Ping(ctx); err != nil { // pgxpool connects lazily: the ping is what actually reaches the server
+			p.Close()
+			return nil, err
+		}
+		return p, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &Store{p}, p.Ping(ctx)
+	return &Store{p}, nil
+}
+
+// Connect opens a single connection with the same retry policy as New (used for the admin/tenant-directory lookups).
+func Connect(ctx context.Context, dsn string) (*pgx.Conn, error) {
+	return retryConnect(ctx, func() (*pgx.Conn, error) { return pgx.Connect(ctx, dsn) })
 }
 
 // WithTenant runs fn in a transaction whose RLS tenant is tenantID (set_config is transaction-local).

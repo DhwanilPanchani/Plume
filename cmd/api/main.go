@@ -20,8 +20,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"plume/internal/alerts"
 	"plume/internal/api"
 	"plume/internal/config"
@@ -154,7 +152,7 @@ func run(ctx context.Context, args []string) error {
 }
 
 func resolveTenant(ctx context.Context, cfg *config.Config, name string) (string, error) {
-	conn, err := pgx.Connect(ctx, cfg.DSN("admin")) // tenant directory lookup needs to see all tenants
+	conn, err := store.Connect(ctx, cfg.DSN("admin")) // tenant directory lookup needs to see all tenants
 	if err != nil {
 		return "", err
 	}

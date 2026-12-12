@@ -1,6 +1,7 @@
 .env
 .env.*
-data/
+data/*
+!data/sites.csv
 outputs/
 .venv/
 envs/

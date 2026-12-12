@@ -6,6 +6,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url'
 import { MapboxOverlay } from '@deck.gl/mapbox'
 import { ScatterplotLayer } from '@deck.gl/layers'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { MapHandle } from './RadarLayers'
 import type { Site, SiteForecast } from '../lib/api'
 import { leadOf } from '../lib/api'
 import { BAND_LABEL, css, markerStyle, pct } from '../lib/color'
@@ -36,11 +37,13 @@ interface Props {
   reduced: boolean
   /** px of the map covered by UI on the left/right, so fitting and flying keeps the target in the visible middle */
   inset: { left: number; right: number }
+  /** hands the parent the map + a setter for layers drawn UNDER the markers (used by the radar; avoids React re-renders per frame) */
+  onReady?: (h: MapHandle | null) => void
 }
 
 const easeInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2)
 
-export function MapView({ sites, forecasts, lead, selectedId, onSelect, reduced, inset }: Props) {
+export function MapView({ sites, forecasts, lead, selectedId, onSelect, reduced, inset, onReady }: Props) {
   const el = useRef<HTMLDivElement>(null)
   const mapRef = useRef<maplibregl.Map | null>(null)
   const overlayRef = useRef<MapboxOverlay | null>(null)
@@ -50,6 +53,8 @@ export function MapView({ sites, forecasts, lead, selectedId, onSelect, reduced,
   const [problem, setProblem] = useState<string | null>(null)
   const onSelectRef = useRef(onSelect)
   onSelectRef.current = onSelect
+  const onReadyRef = useRef(onReady)
+  onReadyRef.current = onReady
 
   const data = useMemo<Datum[]>(
     () =>
@@ -85,10 +90,15 @@ export function MapView({ sites, forecasts, lead, selectedId, onSelect, reduced,
         map.setStyle(BLANK)
       }
     })
+    // radar overlay first = drawn beneath the marker overlay
+    const radarOverlay = new MapboxOverlay({ interleaved: false, layers: [] })
+    map.addControl(radarOverlay as unknown as maplibregl.IControl)
+    onReadyRef.current?.({ map, setRadarLayers: (layers) => radarOverlay.setProps({ layers }) })
     const overlay = new MapboxOverlay({ interleaved: false, layers: [], getCursor: ({ isHovering, isDragging }) => (isDragging ? 'grabbing' : isHovering ? 'pointer' : 'grab') })
     map.addControl(overlay as unknown as maplibregl.IControl)
     overlayRef.current = overlay
     return () => {
+      onReadyRef.current?.(null)
       overlayRef.current = null
       mapRef.current = null
       map.remove()

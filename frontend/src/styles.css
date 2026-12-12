@@ -242,3 +242,28 @@ main, .map-shell, .map { position: absolute; inset: 0; }
 .link.strong { font-weight: 600; color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .status-chip { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--line); text-transform: capitalize; }
 .status-chip.st-failed { border-color: #d9a441; }
+
+/* ---- Historical smoke & wind radar (separate from the forecast lead scrubber) ---- */
+.radar-wrap { position: absolute; z-index: 9; top: 14px; left: var(--inset-l, 14px); right: var(--inset-r, 14px); display: flex; justify-content: center; pointer-events: none; transition: left .5s var(--ease), right .5s var(--ease); }
+.radar-wrap > * { pointer-events: auto; }
+.radar-pill { display: inline-flex; align-items: center; gap: 8px; background: var(--panel); backdrop-filter: blur(12px); border: 1px solid var(--line); color: inherit; font: inherit; font-size: 13px; font-weight: 600; padding: 7px 14px; border-radius: 999px; cursor: pointer; transition: transform .15s var(--ease), background .2s; }
+.radar-pill:hover { background: rgba(255,255,255,.12); transform: translateY(-1px); }
+.radar-pill:focus-visible, .radar-slider:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.radar-dot { width: 8px; height: 8px; border-radius: 50%; background: linear-gradient(135deg, #365c8d, #fde725); }
+.radar { width: min(430px, 100%); background: var(--panel); backdrop-filter: blur(14px); border: 1px solid var(--line); border-radius: 14px; padding: 10px 14px 12px; animation: rise2 .35s var(--ease) both; }
+.radar header { display: flex; justify-content: space-between; gap: 8px; align-items: flex-start; }
+.radar h2 { margin: 0; font-size: 14px; }
+.radar header p { margin: 2px 0 0; }
+.radar-toggles { display: flex; gap: 16px; margin: 8px 0 4px; font-size: 13px; }
+.radar-toggles label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.radar-time { display: flex; flex-direction: column; margin: 6px 0; }
+.radar-time strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+.radar-row { display: flex; align-items: center; gap: 6px; }
+.radar-slider { flex: 1; accent-color: var(--accent); min-width: 0; }
+.radar-ends { display: flex; justify-content: space-between; margin: 0 0 2px 108px; }
+.radar-note { margin: 6px 0 0; font-size: 12px; }
+.radar-note.warn { color: #f3c969; }
+.radar-legend { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; }
+.radar-legend li { display: inline-flex; align-items: center; gap: 5px; }
+.radar-legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; border: 1px solid rgba(255,255,255,.25); }
+@media (max-width: 900px) { .radar-wrap { top: 56px; } }

@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { BriefingBox, BriefingView } from './components/Briefing'
+import { RadarControl } from './components/RadarControl'
+import { RadarLayers, type MapHandle } from './components/RadarLayers'
+import { useRadar } from './lib/useRadar'
 import { DetailPanel } from './components/DetailPanel'
 import { Legend } from './components/Legend'
 import { MapView } from './components/MapView'
@@ -17,6 +20,8 @@ const STALE_HOURS = 12
 export function App() {
   const { state, reload, retry } = useDashboard()
   const reduced = usePrefersReducedMotion()
+  const radar = useRadar(reduced)
+  const [mapHandle, setMapHandle] = useState<MapHandle | null>(null)
   // deep link: ?site=23&lead=12 (kept in sync with the UI so a view can be shared or bookmarked)
   const [lead, setLead] = useState(() => Number(new URLSearchParams(location.search).get('lead')) || 6)
   const [selectedId, setSelectedId] = useState<number | null>(() => Number(new URLSearchParams(location.search).get('site')) || null)
@@ -90,7 +95,7 @@ export function App() {
   return (
     <div className="app" style={{ '--inset-l': `${inset.left + (narrow ? 0 : 14)}px`, '--inset-r': `${inset.right + 14}px` } as React.CSSProperties}>
       <main>
-        <MapView sites={state.sites} forecasts={state.forecasts} lead={lead} selectedId={selectedId} onSelect={setSelectedId} reduced={reduced} inset={inset} />
+        <MapView sites={state.sites} forecasts={state.forecasts} lead={lead} selectedId={selectedId} onSelect={setSelectedId} reduced={reduced} inset={inset} onReady={setMapHandle} />
       </main>
 
       <aside className="panel left" aria-label="Sites">
@@ -142,6 +147,11 @@ export function App() {
           <DetailPanel site={site} forecast={state.forecasts.get(site.id)} lead={lead} onClose={() => setSelectedId(null)} reduced={reduced} />
         </div>
       )}
+
+      {radar.enabled && radar.engine && mapHandle && radar.load.status === 'ready' && (
+        <RadarLayers engine={radar.engine} handle={mapHandle} smokeOn={radar.smokeOn} windOn={radar.windOn} reduced={reduced} />
+      )}
+      <RadarControl radar={radar} reduced={reduced} />
 
       {state.status === 'ready' && state.sites.length > 0 && (
         <>

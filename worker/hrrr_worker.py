@@ -8,7 +8,7 @@
 import argparse, json, pathlib, sys, threading, traceback
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
-from plume_worker import decode as D, extract as E, fetch as F
+from plume_worker import bake as B, decode as D, extract as E, fetch as F
 
 def zarr_path(root, run, lead):
     return pathlib.Path(root) / f"{run[:13].replace('-', '').replace('T', '')}_f{lead:02d}.zarr"
@@ -42,9 +42,19 @@ def cmd_extract(a):
         try: print(json.dumps({"zarr": zp, "status": "ok", **E.extract(zp, req["sites"])}), flush=True)
         except Exception as e: print(json.dumps({"zarr": zp, "status": "failed", "detail": repr(e)[:300]}), flush=True)
 
+def cmd_bake(a):
+    import datetime as dt
+    p = lambda x: dt.datetime.strptime(x, "%Y-%m-%d %H")
+    B.bake(a.crop_dir, a.out, p(a.runs_from), p(a.runs_to), expect_frames=None if a.allow_partial else a.expect_frames,
+           log=lambda m: print(m, file=sys.stderr, flush=True))
+
 if __name__ == "__main__":
     p = argparse.ArgumentParser(); sp = p.add_subparsers(dest="cmd", required=True)
     d = sp.add_parser("decode"); d.add_argument("--zarr-root", required=True); d.add_argument("--raw-dir", default="data/hrrr_raw")
     d.add_argument("--grib"); d.add_argument("--threads", type=int, default=4); d.add_argument("--max-download-bytes", type=int, default=int(5e8))
     d.set_defaults(f=cmd_decode); e = sp.add_parser("extract"); e.set_defaults(f=cmd_extract)
+    b = sp.add_parser("bake-demo-raster", help="bake static demo smoke PNGs + wind vectors from data/hrrr_crop/*.npz into data/demo_assets")
+    b.add_argument("--crop-dir", default="data/hrrr_crop"); b.add_argument("--out", default="data/demo_assets")
+    b.add_argument("--runs-from", default="2023-08-17 00"); b.add_argument("--runs-to", default="2023-08-30 18")
+    b.add_argument("--expect-frames", type=int, default=169); b.add_argument("--allow-partial", action="store_true"); b.set_defaults(f=cmd_bake)
     a = p.parse_args(); a.f(a)

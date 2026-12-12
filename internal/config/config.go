@@ -24,6 +24,7 @@ type Config struct {
 	Worker                 string
 	MaxDownloadMB          int
 	Region                 string
+	DemoAssets             string                     // baked demo raster/wind assets (static, read-only; NOT the rolling Zarr cache)
 	get                    func(k, def string) string // .env + environment lookup (for optional feature settings; never log values)
 }
 
@@ -80,7 +81,7 @@ func Load(root string) (*Config, error) {
 		DBHost: get("PLUME_DB_HOST", "127.0.0.1"), DBPort: get("PLUME_DB_PORT", "54329"), DBName: get("PLUME_DB_NAME", "plume"),
 		adminPW: get("PLUME_DB_ADMIN_PASSWORD", ""), appPW: get("PLUME_DB_APP_PASSWORD", ""),
 		ZarrRoot: get("PLUME_ZARR_ROOT", filepath.Join(root, "data", "zarr", "hrrr")), RawDir: filepath.Join(root, "data", "hrrr_raw"),
-		RetentionDays: days, MaxDownloadMB: mb, Region: get("PLUME_REGION", "CA-OR-WA"),
+		RetentionDays: days, MaxDownloadMB: mb, Region: get("PLUME_REGION", "CA-OR-WA"), DemoAssets: get("PLUME_DEMO_ASSETS", filepath.Join(root, "data", "demo_assets")),
 		Python: get("PLUME_PYTHON", filepath.Join(root, ".venv", "bin", "python")),
 		Worker: get("PLUME_WORKER", filepath.Join(root, "worker", "hrrr_worker.py")), get: get,
 	}, nil

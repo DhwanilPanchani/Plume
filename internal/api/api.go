@@ -21,6 +21,7 @@ import (
 type Server struct {
 	St         *store.Store
 	Thresholds []float32    // PM2.5 thresholds rules may use; must match what the forecaster emits (default 35.5, 55.5)
+	AssetsDir  string       // baked demo raster/wind assets; empty => raster endpoints answer 503
 	Briefing   *llm.Service // nil => /v1/briefing answers "not_configured"
 	Log        func(string, ...any)
 }
@@ -54,6 +55,9 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("PUT /v1/webhook", a(s.setWebhook))
 	m.HandleFunc("DELETE /v1/webhook", a(s.deleteWebhook))
 	m.HandleFunc("GET /v1/audit", a(s.listAudit))
+	m.HandleFunc("GET /v1/raster/smoke/times", a(s.rasterTimes))
+	m.HandleFunc("GET /v1/raster/smoke/{time}", a(s.rasterSmoke))
+	m.HandleFunc("GET /v1/raster/wind/{time}", a(s.rasterWind))
 	m.HandleFunc("POST /v1/briefing", a(s.briefing))
 	m.HandleFunc("GET /v1/briefing/status", a(s.briefingStatus))
 	m.HandleFunc("GET /v1/llm-calls", a(s.listLLMCalls))

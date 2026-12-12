@@ -56,7 +56,8 @@ async function get<T>(path: string, signal?: AbortSignal, body?: unknown): Promi
   let resBody: { error?: string } | null = null
   try {
     resBody = await res.json()
-  } catch {
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') throw e // an aborted read is not an "empty body"
     /* non-JSON body */
   }
   if (res.ok) return resBody as T

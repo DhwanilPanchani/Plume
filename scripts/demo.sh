@@ -2,6 +2,7 @@
 # End-to-end demo against the ALREADY-INGESTED archived window (2023-08 Pacific-NW smoke). Zero live dependencies, zero cost:
 #   - Postgres (project-local) with the stored observations + forecasts
 #   - bin/api, with the AI briefing pointed at a LOCAL deterministic stand-in (bin/demollm), never the paid RunPod endpoint
+#   - baked smoke-raster + wind assets (data/demo_assets, from data/hrrr_crop), served by the API
 #   - the built frontend, served by `vite preview` (it proxies /api and injects the tenant key from frontend/.env.local)
 # The only network the browser touches is the OpenFreeMap basemap tiles (the map still works without them, on a blank background).
 #
@@ -23,6 +24,17 @@ echo "== build (Go binaries, frontend)"
 go build -o bin/ingest ./cmd/ingest && go build -o bin/api ./cmd/api && go build -o bin/demollm ./cmd/demollm
 bin/ingest migrate >/dev/null
 ( cd frontend && { [ -d node_modules ] || npm install --ignore-scripts --no-audit --no-fund >/dev/null; } && npm run build --silent >/dev/null )
+
+echo "== demo raster/wind assets"
+# Baked once from the Phase 0 .npz archive copies (not the rolling Zarr cache) and reused; re-baked only if missing or incomplete.
+if .venv/bin/python - <<'PY' 2>/dev/null
+import json, sys
+m = json.load(open("data/demo_assets/manifest.json"))
+ok = m.get("complete") and m.get("frame_count") == 169 and all(__import__("os").path.exists("data/demo_assets/" + f[k]) for f in m["frames"] for k in ("smoke", "wind"))
+sys.exit(0 if ok else 1)
+PY
+then echo "   present (169 frames), skipping bake"
+else echo "   baking (about 10 s)"; .venv/bin/python worker/hrrr_worker.py bake-demo-raster 2>&1 | tail -2; fi
 
 echo "== data check"
 n=$(scripts/pg.sh psql -d plume -tAc "select count(*) from forecasts" | tr -d '[:space:]')

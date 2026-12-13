@@ -34,6 +34,12 @@ jobs:
       PLUME_DB_HOST: ${{ secrets.PLUME_DB_HOST }}
       PLUME_DB_PORT: ${{ secrets.PLUME_DB_PORT }}
       PLUME_DB_NAME: ${{ secrets.PLUME_DB_NAME }}
+      # Login roles. The admin user is REQUIRED here: on a hosted DB it is the provider's owner role, not plume_admin. If this is
+      # left out, config.go falls back to the literal default "plume_admin", which does not exist on the remote server.
+      # The app user is optional (empty = default plume_app; the migrations GRANT to that exact name).
+      PLUME_DB_ADMIN_USER: ${{ secrets.PLUME_DB_ADMIN_USER }}
+      PLUME_DB_APP_USER: ${{ secrets.PLUME_DB_APP_USER }}
+      PLUME_DB_SSLMODE: ${{ secrets.PLUME_DB_SSLMODE || 'require' }}   # this workflow only targets a remote DB: require TLS by default
       PLUME_DB_ADMIN_PASSWORD: ${{ secrets.PLUME_DB_ADMIN_PASSWORD }}
       PLUME_DB_APP_PASSWORD: ${{ secrets.PLUME_DB_APP_PASSWORD }}
       AIRNOW_API_KEY: ${{ secrets.AIRNOW_API_KEY }}
@@ -42,7 +48,7 @@ jobs:
       - name: Check required secrets are set (names only, values are never printed)
         run: |
           missing=0
-          for v in PLUME_DB_HOST PLUME_DB_PORT PLUME_DB_NAME PLUME_DB_ADMIN_PASSWORD PLUME_DB_APP_PASSWORD AIRNOW_API_KEY OPENAQ_API_KEY; do
+          for v in PLUME_DB_HOST PLUME_DB_PORT PLUME_DB_NAME PLUME_DB_ADMIN_USER PLUME_DB_ADMIN_PASSWORD PLUME_DB_APP_PASSWORD AIRNOW_API_KEY OPENAQ_API_KEY; do
             if [ -z "${!v:-}" ]; then echo "::error::secret $v is not set"; missing=1; fi
           done
           exit $missing

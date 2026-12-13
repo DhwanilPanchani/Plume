@@ -24,6 +24,7 @@ type Server struct {
 	AssetsDir  string       // baked demo raster/wind assets; empty => raster endpoints answer 503
 	Briefing   *llm.Service // nil => /v1/briefing answers "not_configured"
 	Log        func(string, ...any)
+	CORSOrigin string // PLUME_CORS_ORIGIN: "*" (default when empty) or comma-separated exact origins
 }
 
 var leads = map[int]bool{1: true, 3: true, 6: true, 12: true}
@@ -61,7 +62,10 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("POST /v1/briefing", a(s.briefing))
 	m.HandleFunc("GET /v1/briefing/status", a(s.briefingStatus))
 	m.HandleFunc("GET /v1/llm-calls", a(s.listLLMCalls))
-	return m
+	if s.CORSOrigin == "" {
+		s.CORSOrigin = "*"
+	}
+	return withCORS(m, s.CORSOrigin)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

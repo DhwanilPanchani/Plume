@@ -51,7 +51,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	root, _ := os.Getwd()
-	rootF, addr := fs.String("root", root, "project root"), fs.String("addr", "127.0.0.1:8090", "listen address (keep it on localhost or behind a TLS proxy)")
+	rootF, addr := fs.String("root", root, "project root"), fs.String("addr", "127.0.0.1:8090", "listen address (keep it on localhost or behind a TLS proxy); if unset and $PORT is set (Render etc.), listens on 0.0.0.0:$PORT")
 	alertF := fs.Int64("alert", 0, "alert id (redeliver)")
 	tenantF, name, id := fs.String("tenant", "default", "tenant name or uuid"), fs.String("name", "", "key label"), fs.Int64("id", 0, "key id")
 	if err := fs.Parse(args); err != nil {
@@ -61,6 +61,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	*addr = listenAddr(*addr, flagSet(fs, "addr"), os.Getenv("PORT"))
 	st, err := store.New(ctx, cfg.DSN("app"))
 	if err != nil {
 		return fmt.Errorf("connect app role: %w", err)
@@ -98,7 +99,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		logf("briefing: configured=%v kill_switch=%v caps: %d/day %d total ~$%.2f (spend guard is enforced in Postgres)", cl != nil, set.Disabled, set.MaxPerDay, set.MaxTotal, set.MaxUSD)
 		// WriteTimeout leaves room for one LLM call (cold start included) plus the DB work
-		srv := &http.Server{Addr: *addr, Handler: (&api.Server{St: st, Briefing: svc, AssetsDir: cfg.DemoAssets, Log: logf}).Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: set.Timeout + 30*time.Second}
+		srv := &http.Server{Addr: *addr, Handler: (&api.Server{St: st, Briefing: svc, AssetsDir: cfg.DemoAssets, Log: logf, CORSOrigin: cfg.Get("PLUME_CORS_ORIGIN", "*")}).Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: set.Timeout + 30*time.Second}
 		go func() {
 			<-ctx.Done()
 			sc, c := context.WithTimeout(context.Background(), 5*time.Second)
@@ -149,6 +150,21 @@ func run(ctx context.Context, args []string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown command %q", cmd)
+}
+
+// flagSet reports whether the flag was given explicitly on the command line.
+func flagSet(fs *flag.FlagSet, name string) (set bool) {
+	fs.Visit(func(f *flag.Flag) { set = set || f.Name == name })
+	return
+}
+
+// listenAddr: an explicit --addr always wins; otherwise a platform-assigned $PORT means "all interfaces on that port" (the
+// platform's proxy terminates TLS); otherwise the local-dev default.
+func listenAddr(flagVal string, explicit bool, port string) string {
+	if explicit || port == "" {
+		return flagVal
+	}
+	return "0.0.0.0:" + port
 }
 
 func resolveTenant(ctx context.Context, cfg *config.Config, name string) (string, error) {

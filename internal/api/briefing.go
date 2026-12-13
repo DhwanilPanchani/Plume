@@ -18,6 +18,20 @@ func (s *Server) briefing(w http.ResponseWriter, r *http.Request, p store.Princi
 	if !decode(w, r, &in) {
 		return
 	}
+	// Tenants served the pre-recorded briefing (the public demo) never reach the model or the spend guard. If we cannot tell
+	// whether this tenant is one of them, fail closed rather than fall through to a paid call.
+	if rec, err := s.Recorded.Applies(r.Context(), p.TenantID); err != nil {
+		s.storeErr(w, r, err)
+		return
+	} else if rec {
+		res, err := s.Recorded.Result(r.Context(), p.TenantID)
+		if err != nil {
+			s.storeErr(w, r, err)
+			return
+		}
+		writeJSON(w, 200, res)
+		return
+	}
 	if s.Briefing == nil {
 		writeJSON(w, 200, llm.Result{Status: llm.StatusNotConfigured, Reason: "AI briefings are not set up on this server."})
 		return
@@ -36,6 +50,13 @@ func (s *Server) briefing(w http.ResponseWriter, r *http.Request, p store.Princi
 
 // GET /v1/briefing/status: the persisted counters and caps, so the UI can show remaining briefings and pre-empt exhausted/disabled states.
 func (s *Server) briefingStatus(w http.ResponseWriter, r *http.Request, p store.Principal) {
+	if rec, err := s.Recorded.Applies(r.Context(), p.TenantID); err != nil {
+		s.storeErr(w, r, err)
+		return
+	} else if rec {
+		writeJSON(w, 200, s.Recorded.Usage())
+		return
+	}
 	if s.Briefing == nil {
 		writeJSON(w, 200, llm.Usage{Reason: llm.StatusNotConfigured})
 		return

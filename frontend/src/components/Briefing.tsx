@@ -18,7 +18,7 @@ export type BriefingUi =
 interface BoxProps {
   siteIds: ReadonlySet<number>
   /** called with a layout that passed BOTH the server's and the browser's validation */
-  onLayout: (layout: Layout, request: string) => void
+  onLayout: (layout: Layout, request: string, recorded?: boolean) => void
 }
 
 /** The briefing input and every state around it. It never renders model output: it only hands a validated layout to the app. */
@@ -60,7 +60,7 @@ export function BriefingBox({ siteIds, onLayout }: BoxProps) {
           return
         }
         setUi({ kind: 'idle' })
-        onLayout(layout, q)
+        onLayout(layout, q, res.recorded === true)
       } else if (res.status === 'disabled' || res.status === 'not_configured' || res.status === 'budget_exhausted') {
         setUi({ kind: 'unavailable', why: res.status, cap: res.cap, detail: res.reason })
       } else {
@@ -112,7 +112,9 @@ export function BriefingBox({ siteIds, onLayout }: BoxProps) {
       )}
       {shown.kind === 'idle' && usage && usage.configured && usage.enabled && !usage.exhausted && (
         <p className="muted small" data-testid="briefing-usage">
-          {usage.demo ? 'Demo mode: a local stand-in, no cloud call. ' : ''}{usage.max_per_day - usage.used_today} of {usage.max_per_day} briefings left today (resets 00:00 UTC)
+          {usage.recorded
+            ? 'Pre-recorded example: this public demo replays one saved AI briefing for any request and never calls a model.'
+            : <>{usage.demo ? 'Demo mode: a local stand-in, no cloud call. ' : ''}{usage.max_per_day - usage.used_today} of {usage.max_per_day} briefings left today (resets 00:00 UTC)</>}
         </p>
       )}
 
@@ -161,6 +163,8 @@ function Unavailable({ s, usage }: { s: Extract<BriefingUi, { kind: 'unavailable
 interface ViewProps {
   layout: Layout
   request: string
+  /** the fixed pre-recorded briefing (public demo), not a live model answer */
+  recorded?: boolean
   sites: Site[]
   forecasts: Map<number, SiteForecast>
   selectedId: number | null
@@ -174,7 +178,7 @@ interface ViewProps {
  * Renders a validated layout with REAL components. Each component receives IDs and fetches/reads its own live data;
  * the layout never carries a value. Anything referencing an ID that is gone shows an explicit "not found" card.
  */
-export function BriefingView({ layout, request, sites, forecasts, selectedId, onSelect, onFocus, onClose, reduced }: ViewProps) {
+export function BriefingView({ layout, request, recorded, sites, forecasts, selectedId, onSelect, onFocus, onClose, reduced }: ViewProps) {
   const byId = new Map(sites.map((s) => [s.id, s]))
   const [alerts, setAlerts] = useState<{ status: 'loading' | 'ready' | 'error'; rows: AlertRow[] }>({ status: 'loading', rows: [] })
   const needsAlerts = layout.components.some((c) => c.type === 'alert-summary')
@@ -196,7 +200,11 @@ export function BriefingView({ layout, request, sites, forecasts, selectedId, on
         </div>
         <button className="bbtn ghost" onClick={onClose}>Default dashboard</button>
       </header>
-      <p className="provenance small">Arranged by AI from your request. Every number below is live forecast data, read by ID, not written by the AI.</p>
+      <p className="provenance small">
+        {recorded
+          ? 'Pre-recorded example: an arrangement an AI model produced earlier for “Which sites are worst in the next 6 hours?”, replayed unchanged. Every number below is live forecast data, read by ID, not written by the AI.'
+          : 'Arranged by AI from your request. Every number below is live forecast data, read by ID, not written by the AI.'}
+      </p>
       <ol className="cards">
         {layout.components.map((c, i) => (
           <li key={i} className="card" style={{ animationDelay: reduced ? '0s' : `${i * 70}ms` }}>

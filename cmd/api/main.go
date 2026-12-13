@@ -99,7 +99,7 @@ func run(ctx context.Context, args []string) error {
 		}
 		logf("briefing: configured=%v kill_switch=%v caps: %d/day %d total ~$%.2f (spend guard is enforced in Postgres)", cl != nil, set.Disabled, set.MaxPerDay, set.MaxTotal, set.MaxUSD)
 		// WriteTimeout leaves room for one LLM call (cold start included) plus the DB work
-		srv := &http.Server{Addr: *addr, Handler: (&api.Server{St: st, Briefing: svc, AssetsDir: cfg.DemoAssets, Log: logf, CORSOrigin: cfg.Get("PLUME_CORS_ORIGIN", "*")}).Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: set.Timeout + 30*time.Second}
+		srv := &http.Server{Addr: *addr, Handler: (&api.Server{St: st, Briefing: svc, AssetsDir: cfg.DemoAssets, Log: logf, Recorded: &llm.Recorded{St: st, Log: logf, Tenants: llm.ParseRecordedTenants(cfg.Get("PLUME_RECORDED_BRIEFING_TENANTS", "demo"))}, CORSOrigin: cfg.Get("PLUME_CORS_ORIGIN", "*")}).Handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: set.Timeout + 30*time.Second}
 		go func() {
 			<-ctx.Done()
 			sc, c := context.WithTimeout(context.Background(), 5*time.Second)

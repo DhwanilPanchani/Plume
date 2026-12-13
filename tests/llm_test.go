@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -376,4 +377,132 @@ func TestRetryIsCappedAndRespectsTheSpendGuard(t *testing.T) {
 	if r2.Status != llm.StatusInvalid || f2.calls != 1 {
 		t.Fatalf("retry must not bypass the cap: %+v calls=%d", r2, f2.calls)
 	}
+}
+
+// The public "demo" tenant is served ONE pre-recorded briefing: never a model call, never the spend guard, never an llm_calls
+// row. Another tenant on the same server still gets the live, spend-guarded path exactly as before.
+func TestRecordedBriefingForDemoTenantNeverCallsTheModel(t *testing.T) {
+	e := newAPIEnv(t)
+	ctx := context.Background()
+	demo := tenantID(t, e.cfg, "demo")
+	hare, err := e.st.UpsertSite(ctx, demo, store.Site{Name: "Hillsboro - Hare Field", Source: "airnow", ExternalID: "410670004", Lat: 45.529, Lon: -122.972})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, other := e.st.UpsertSite(ctx, demo, store.Site{Name: "Other", Source: "airnow", ExternalID: "OTHER", Lat: 40, Lon: -122})
+	if other != nil {
+		t.Fatal(other)
+	}
+	demoKey, _, err := e.st.CreateKey(ctx, demo, "demo-key", "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	liveTenant, liveSite := briefingFixture(t, e, "live-tenant")
+	_, liveKey := e.key(t, "live-tenant")
+
+	f := &fakeLLM{out: goodOut(liveSite)}
+	srv := httptest.NewServer((&api.Server{St: e.st, Log: t.Logf,
+		Briefing: svc(e, f, llm.Settings{MaxPerDay: 25, MaxTotal: 200, MaxUSD: 10}, t),
+		Recorded: &llm.Recorded{St: e.st, Log: t.Logf, Tenants: llm.ParseRecordedTenants("demo")}}).Handler())
+	defer srv.Close()
+	call := func(method, path, key, body string) map[string]any {
+		t.Helper()
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+key)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var m map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&m)
+		if resp.StatusCode != 200 {
+			t.Fatalf("%s %s: %d %v", method, path, resp.StatusCode, m)
+		}
+		return m
+	}
+
+	// demo tenant: repeated, different requests all return the same recorded layout, regardless of the request text
+	var first string
+	for _, req := range []string{"brief me", "Show me the sites with alerts", "anything at all", "brief me"} {
+		m := call("POST", "/v1/briefing", demoKey, `{"request":"`+req+`"}`)
+		if m["status"] != "ok" || m["recorded"] != true || m["layout"] == nil {
+			t.Fatalf("demo briefing: %v", m)
+		}
+		b, _ := json.Marshal(m["layout"])
+		if first == "" {
+			first = string(b)
+		} else if string(b) != first {
+			t.Fatalf("recorded layout must be identical every time:\n%s\n%s", first, b)
+		}
+	}
+	want := `{"components":[{"type":"ranked-site-list","lead_h":6},{"type":"map-focus","site_id":` + itoa(hare) + `,"lead_h":6},{"type":"fan-chart","site_id":` + itoa(hare) + `}]}`
+	if !sameJSON(first, want) {
+		t.Fatalf("recorded layout:\n got %s\nwant %s", first, want)
+	}
+	if f.calls != 0 {
+		t.Fatalf("the model was called %d times for the demo tenant", f.calls)
+	}
+	if cs, _ := e.st.ListLLMCalls(ctx, demo, 50); len(cs) != 0 {
+		t.Fatalf("demo tenant must have no llm_calls rows, got %d", len(cs))
+	}
+	st := call("GET", "/v1/briefing/status", demoKey, "")
+	if st["recorded"] != true || st["exhausted"] != false || st["enabled"] != true || st["used_today"] != float64(0) {
+		t.Fatalf("demo status: %v", st)
+	}
+
+	// another tenant: still live, counted and spend-guarded
+	m := call("POST", "/v1/briefing", liveKey, `{"request":"brief me"}`)
+	if m["status"] != "ok" || m["recorded"] != nil {
+		t.Fatalf("live tenant must get the live path: %v", m)
+	}
+	if f.calls != 1 {
+		t.Fatalf("live tenant should have caused exactly one model call, got %d", f.calls)
+	}
+	if cs, _ := e.st.ListLLMCalls(ctx, liveTenant, 50); len(cs) != 1 || cs[0].Status != "ok" {
+		t.Fatalf("live tenant llm_calls: %v", cs)
+	}
+	if st := call("GET", "/v1/briefing/status", liveKey, ""); st["recorded"] != nil || st["used_today"] != float64(1) {
+		t.Fatalf("live status: %v", st)
+	}
+	if cs, _ := e.st.ListLLMCalls(ctx, demo, 50); len(cs) != 0 {
+		t.Fatalf("live traffic must not leak into demo's audit: %v", cs)
+	}
+}
+
+// Even with the kill switch on and no model configured, the demo tenant still gets its recorded briefing (it costs nothing);
+// and a recorded tenant without the focus site gets just the ranked list rather than an invalid layout.
+func TestRecordedBriefingIsIndependentOfLiveSettingsAndSiteSet(t *testing.T) {
+	e := newAPIEnv(t)
+	ctx := context.Background()
+	demo := tenantID(t, e.cfg, "demo")
+	if _, err := e.st.UpsertSite(ctx, demo, store.Site{Name: "Not Hillsboro", Source: "airnow", ExternalID: "X1", Lat: 40, Lon: -122}); err != nil {
+		t.Fatal(err)
+	}
+	key, _, _ := e.st.CreateKey(ctx, demo, "k", "test")
+	srv := httptest.NewServer((&api.Server{St: e.st, Log: t.Logf, Briefing: nil,
+		Recorded: &llm.Recorded{St: e.st, Tenants: llm.ParseRecordedTenants("demo")}}).Handler())
+	defer srv.Close()
+	req, _ := http.NewRequest("POST", srv.URL+"/v1/briefing", strings.NewReader(`{"request":"x"}`))
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var m map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&m)
+	b, _ := json.Marshal(m["layout"])
+	if m["status"] != "ok" || m["recorded"] != true || !sameJSON(string(b), `{"components":[{"type":"ranked-site-list","lead_h":6}]}`) {
+		t.Fatalf("no model configured / site missing: %v %s", m, b)
+	}
+	if got := llm.ParseRecordedTenants("none"); len(got) != 0 {
+		t.Fatalf("'none' must disable the recorded briefing: %v", got)
+	}
+}
+
+// sameJSON compares two JSON documents structurally (key order is irrelevant).
+func sameJSON(a, b string) bool {
+	var x, y any
+	return json.Unmarshal([]byte(a), &x) == nil && json.Unmarshal([]byte(b), &y) == nil && reflect.DeepEqual(x, y)
 }

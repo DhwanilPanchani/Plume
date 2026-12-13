@@ -21,6 +21,8 @@ export interface BriefingResult {
   layout?: unknown
   reason?: string
   cap?: 'daily' | 'total' | 'spend'
+  /** true: the fixed pre-recorded briefing (the public demo tenant), not a live model answer */
+  recorded?: boolean
 }
 export interface BriefingUsage {
   enabled: boolean
@@ -32,6 +34,7 @@ export interface BriefingUsage {
   max_total: number
   exhausted: boolean
   demo?: boolean
+  recorded?: boolean
 }
 
 export const postBriefing = (request: string, signal?: AbortSignal) => _request<BriefingResult>('/v1/briefing', signal, { request })

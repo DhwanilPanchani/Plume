@@ -26,7 +26,7 @@ export function App() {
   const [lead, setLead] = useState(() => Number(new URLSearchParams(location.search).get('lead')) || 6)
   const [selectedId, setSelectedId] = useState<number | null>(() => Number(new URLSearchParams(location.search).get('site')) || null)
   const [playing, setPlaying] = useState(false)
-  const [briefing, setBriefing] = useState<{ layout: Layout; request: string } | null>(null)
+  const [briefing, setBriefing] = useState<{ layout: Layout; request: string; recorded?: boolean } | null>(null)
   const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 900px)').matches)
 
   useEffect(() => {
@@ -78,8 +78,8 @@ export function App() {
   const validLabel = newest ? fmtUtc(new Date(new Date(newest).getTime() + lead * 3_600_000)) : `+${lead} h`
   const withForecast = state.sites.filter((s) => state.forecasts.has(s.id)).length
   const siteIds = useMemo(() => new Set(state.sites.map((s) => s.id)), [state.sites])
-  const applyLayout = (layout: Layout, request: string) => {
-    setBriefing({ layout, request })
+  const applyLayout = (layout: Layout, request: string, recorded?: boolean) => {
+    setBriefing({ layout, request, recorded })
     setPlaying(false)
     const l = layoutLead(layout)
     if (l && leads.includes(l)) setLead(l)
@@ -131,7 +131,7 @@ export function App() {
             {withForecast === 0 && <p className="banner" role="status">No forecasts have been issued for these sites yet. Run <code>bin/forecast run</code>.</p>}
             <BriefingBox siteIds={siteIds} onLayout={applyLayout} />
             {briefing ? (
-              <BriefingView layout={briefing.layout} request={briefing.request} sites={state.sites} forecasts={state.forecasts} selectedId={selectedId} onSelect={setSelectedId} onFocus={focusSite} onClose={() => setBriefing(null)} reduced={reduced} />
+              <BriefingView layout={briefing.layout} request={briefing.request} recorded={briefing.recorded} sites={state.sites} forecasts={state.forecasts} selectedId={selectedId} onSelect={setSelectedId} onFocus={focusSite} onClose={() => setBriefing(null)} reduced={reduced} />
             ) : (
               <SiteList sites={state.sites} forecasts={state.forecasts} lead={lead} selectedId={selectedId} onSelect={setSelectedId} reduced={reduced} />
             )}

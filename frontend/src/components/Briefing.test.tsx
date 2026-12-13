@@ -39,6 +39,20 @@ describe('A2UI briefing UI', () => {
     expect(screen.getByRole('button', { name: /tomorrow/ })).toBeInTheDocument()
   })
 
+  it('a recorded (public demo) briefing is labelled as pre-recorded, never as live AI output', async () => {
+    mock({
+      usage: { enabled: true, configured: true, used_today: 0, max_per_day: 0, used_total: 0, max_total: 0, exhausted: false, recorded: true },
+      briefing: () => json({ status: 'ok', recorded: true, layout: { components: [{ type: 'ranked-site-list', lead_h: 6 }] } }),
+    })
+    render(<App />)
+    expect(await screen.findByTestId('briefing-usage')).toHaveTextContent(/Pre-recorded example.*never calls a model/)
+    expect(screen.getByTestId('briefing-usage')).not.toHaveTextContent(/briefings left/)
+    await ask()
+    const view = await screen.findByRole('region', { name: 'Briefing' })
+    expect(within(view).getByText(/Pre-recorded example/)).toBeInTheDocument()
+    expect(within(view).queryByText(/Arranged by AI from your request/)).toBeNull()
+  })
+
   it('composes real components from IDs; numbers come from the API data, not the layout', async () => {
     mock({
       briefing: () => json({ status: 'ok', layout: { components: [{ type: 'ranked-site-list', lead_h: 12 }, { type: 'map-focus', site_id: 1, lead_h: 12 }, { type: 'fan-chart', site_id: 1 }, { type: 'alert-summary', alert_id: 4 }] } }),

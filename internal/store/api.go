@@ -140,6 +140,14 @@ type APISite struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
+// TenantName returns the tenant's own name (an app session can only see its own tenants row).
+func (s *Store) TenantName(ctx context.Context, tenant string) (name string, err error) {
+	err = s.WithTenant(ctx, tenant, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT name FROM tenants WHERE id = $1::uuid`, tenant).Scan(&name)
+	})
+	return
+}
+
 const siteCols = `id, name, source, external_id, lat, lon, active, created_at`
 
 func scanSite(r pgx.Row) (x APISite, err error) {

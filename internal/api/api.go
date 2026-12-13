@@ -24,7 +24,8 @@ type Server struct {
 	AssetsDir  string       // baked demo raster/wind assets; empty => raster endpoints answer 503
 	Briefing   *llm.Service // nil => /v1/briefing answers "not_configured"
 	Log        func(string, ...any)
-	CORSOrigin string // PLUME_CORS_ORIGIN: "*" (default when empty) or comma-separated exact origins
+	Recorded   *llm.Recorded // nil => every tenant uses the live briefing path
+	CORSOrigin string        // PLUME_CORS_ORIGIN: "*" (default when empty) or comma-separated exact origins
 }
 
 var leads = map[int]bool{1: true, 3: true, 6: true, 12: true}

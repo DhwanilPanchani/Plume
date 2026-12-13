@@ -90,10 +90,11 @@ const (
 )
 
 type Result struct {
-	Status string  `json:"status"`
-	Layout *Layout `json:"layout,omitempty"`
-	Reason string  `json:"reason,omitempty"` // human-readable, safe to show; never contains model text
-	Cap    string  `json:"cap,omitempty"`    // which cap was hit: daily | total | spend
+	Status   string  `json:"status"`
+	Layout   *Layout `json:"layout,omitempty"`
+	Reason   string  `json:"reason,omitempty"`   // human-readable, safe to show; never contains model text
+	Recorded bool    `json:"recorded,omitempty"` // true: the fixed pre-recorded briefing, not a live model answer
+	Cap      string  `json:"cap,omitempty"`      // which cap was hit: daily | total | spend
 }
 
 var ErrBadRequest = errors.New("bad briefing request")
@@ -122,7 +123,8 @@ type Usage struct {
 	UsedTotal  int    `json:"used_total"`
 	MaxTotal   int    `json:"max_total"`
 	Exhausted  bool   `json:"exhausted"`
-	Demo       bool   `json:"demo"` // true: answers come from a local stand-in, not the paid endpoint
+	Demo       bool   `json:"demo"`               // true: answers come from a local stand-in, not the paid endpoint
+	Recorded   bool   `json:"recorded,omitempty"` // true: this tenant only ever gets the one pre-recorded briefing (no model is ever called)
 }
 
 func (s *Service) Usage(ctx context.Context, tenant string) (Usage, error) {

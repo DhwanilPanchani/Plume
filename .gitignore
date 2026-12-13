@@ -7,6 +7,8 @@ data/*
 data/models/*
 !data/models/CURRENT
 !data/models/v1/
+# baked demo smoke-raster + wind assets (~22 MB, 169 frames): shipped so the hosted demo can serve the radar
+!data/demo_assets/
 outputs/
 .venv/
 envs/

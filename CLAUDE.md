@@ -25,6 +25,7 @@ h. Do NOT git commit. The user commits manually.
 
 ## Layout
 spike/ (Phase 0 code, NOTES.md decisions, REPORT.md results); data/, outputs/, .venv/ (all gitignored)
+Live: https://plume-wildfire.vercel.app (Vercel) -> Render API -> Neon. GitHub Actions `live-refresh` runs 4x/day (01:30/07:30/13:30/19:30 UTC); run history in the repo's Actions tab. The public site shows the archived `demo` tenant (pre-recorded briefing), not live forecasts.
 
 ## Phase 0 (feasibility spike)
 Did a quantile model (HRRR-Smoke + recent sensors) beat raw HRRR and persistence on held-out sites/times? CA+OR+WA, ~50 EPA monitors, leads 1/3/6/12h, 2GB cap, GO criteria predeclared in spike/NOTES.md.
@@ -46,11 +47,11 @@ Did a quantile model (HRRR-Smoke + recent sensors) beat raw HRRR and persistence
 ## Phase 3 (done): API + alerts -- see README.md
 - bin/api (REST, per-tenant hashed API keys, RLS via store.WithTenant), bin/forecast run -> internal/alerts (dedup/re-arm, signed webhook, 3 attempts w/ exp. backoff, alerts table, append-only audit_log). Migration 0003. `bin/api redeliver --tenant T --alert N` retries failed webhooks.
 ## Phase 4 (done): dashboard in frontend/ (Vite+React+MapLibre+deck.gl), see README.md
-- API key only in frontend/.env.local, injected by Vite proxy, never in bundle. Tests: cd frontend && npm test.
+- Dev: API key only in frontend/.env.local, injected by Vite proxy, never in bundle. Hosted: VITE_API_BASE_URL + VITE_DEMO_API_KEY at build time = DEMO tenant key only (public in bundle; build guard enforces). Tests: cd frontend && npm test.
 
 ## Phase 5 (done): A2UI briefing + spend guard + demo -- see README.md
 - internal/llm: RunPod client, Postgres-enforced caps (PLUME_LLM_MAX_CALLS_PER_DAY etc., kill switch PLUME_LLM_DISABLED=1), llm_calls cost audit (migration 0004). LLM output = component IDs only, strictly validated (Go + browser) else default dashboard.
-- scripts/demo.sh runs everything offline against the archive (local stand-in LLM, no spend). Raster overlay NOT built.
+- scripts/demo.sh runs everything offline against the archive (local stand-in LLM, no spend). Archived smoke+wind radar is built (data/demo_assets, /v1/raster).
 
 ## Conventions
 - Thresholds (PM2.5 µg/m³) configurable; verify against current EPA AQI breakpoints.

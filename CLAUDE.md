@@ -37,7 +37,7 @@ Did a quantile model (HRRR-Smoke + recent sensors) beat raw HRRR and persistence
 ## Phase 1 (done): ingestion + storage -- see README.md
 - bin/ingest (Go) + worker/ (Python) -> Postgres 18/PostGIS in envs/pg (scripts/pg.sh start; 127.0.0.1:54329). Zarr cache data/zarr/hrrr, 30-day rolling.
 - Unit fix is per-file by magnitude + per-batch sentinel (field-max AND a pool of reliable clean reference sites; flaky/stuck sensors skipped) that quarantines, never silently writes. Download budget: default 2GB/invocation (HRRR+obs).
-- Tests: go test ./... ; pytest worker/tests ; PYTHONPATH=model pytest model/tests
+- Tests: scripts/test.sh (= go test ./..., ALWAYS against local Postgres via .env.localpg, never whatever .env points at); pytest worker/tests ; PYTHONPATH=model pytest model/tests
 
 ## Phase 2 (done): model + service -- see README.md
 - model/plume_model (LightGBM log-ratio quantile + CQR per lead), bin/forecast (train/serve/predict/backtest) -> forecasts, backtest_runs (RLS). Models in data/models, CURRENT=v1.

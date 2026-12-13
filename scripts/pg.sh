@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # Project-local PostgreSQL 18 + PostGIS (conda-forge env in envs/pg, cluster in data/pgdata, localhost:54329 only).
-# usage: scripts/pg.sh init|start|stop|status|psql
+# usage: scripts/pg.sh init|start|stop|status|psql   (passwords: .env.localpg)
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; PGBIN="$ROOT/envs/pg/bin"; PGDATA="$ROOT/data/pgdata"; PORT=54329
-envget() { grep -E "^$1=" "$ROOT/.env" | head -1 | cut -d= -f2-; }
+# local-cluster passwords live in .env.localpg (the remote/hosted target, if any, is configured in .env)
+ENVF="$ROOT/.env.localpg"
+envget() { grep -E "^$1=" "$ENVF" | head -1 | cut -d= -f2-; }
 case "${1:-}" in
   init)
     [ -d "$PGDATA" ] && { echo "already initialised"; exit 0; }
-    # secrets: generated into .env (gitignored), never echoed
-    touch "$ROOT/.env"; [ -n "$(tail -c1 "$ROOT/.env")" ] && echo >> "$ROOT/.env"
+    # secrets: generated into .env.localpg (gitignored, mode 600), never echoed
+    umask 077; touch "$ENVF"; chmod 600 "$ENVF"; [ -s "$ENVF" ] && [ -n "$(tail -c1 "$ENVF")" ] && echo >> "$ENVF"
     for k in PLUME_DB_ADMIN_PASSWORD PLUME_DB_APP_PASSWORD; do
-      grep -q "^$k=" "$ROOT/.env" || echo "$k=$(openssl rand -hex 24)" >> "$ROOT/.env"
+      grep -q "^$k=" "$ENVF" || echo "$k=$(openssl rand -hex 24)" >> "$ENVF"
     done
-    for kv in PLUME_DB_HOST=127.0.0.1 PLUME_DB_PORT=$PORT PLUME_DB_NAME=plume; do grep -q "^${kv%%=*}=" "$ROOT/.env" || echo "$kv" >> "$ROOT/.env"; done
     umask 077; envget PLUME_DB_ADMIN_PASSWORD > "$ROOT/data/.pwfile"
     "$PGBIN/initdb" -D "$PGDATA" -U plume_admin --auth=scram-sha-256 --pwfile="$ROOT/data/.pwfile" -E UTF8 --locale=en_US.UTF-8 >/dev/null
     rm -f "$ROOT/data/.pwfile"

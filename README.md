@@ -67,14 +67,14 @@ NOAA HRRR (AWS open data, byte-range via Herbie) ─► Python worker ─► dat
 ```bash
 # Postgres 18 + PostGIS 3.7 live in a project-local conda-forge env (envs/pg); data in data/pgdata; 127.0.0.1:54329 only.
 /opt/anaconda3/bin/conda create -y -p envs/pg --override-channels -c conda-forge postgresql=18 postgis
-scripts/pg.sh init && scripts/pg.sh start      # generates DB passwords into .env (never printed)
+scripts/pg.sh init && scripts/pg.sh start      # generates the LOCAL DB passwords into .env.localpg (never printed)
 scripts/pg.sh psql -d postgres -c "CREATE DATABASE plume"
 python3.12 -m venv .venv && .venv/bin/pip install -r spike/requirements.lock.txt
 go build -o bin/ingest ./cmd/ingest
-bin/ingest migrate                             # applies db/migrations/*.sql, sets plume_app's password from .env
+bin/ingest migrate                             # applies db/migrations/*.sql, sets plume_app's password from .env (or the env)
 bin/ingest sites import --csv data/sites.csv   # the 50 Phase-0 sites
 ```
-`scripts/pg.sh stop|status|start` controls the server. `.env` needs `AIRNOW_API_KEY` (and `OPENAQ_API_KEY` for OpenAQ sites).
+`scripts/pg.sh stop|status|start` controls the server. Convention: `.env` configures the remote target (e.g. Neon); `.env.localpg` always holds the local Postgres passwords, and `scripts/test.sh`, `scripts/demo.sh` and `scripts/pg.sh` use it. To run a `bin/*` against the local DB by hand: `source scripts/localpg.sh && bin/ingest ...`. `.env` needs `AIRNOW_API_KEY` (and `OPENAQ_API_KEY` for OpenAQ sites).
 Optional DB settings for a hosted Postgres (defaults keep the local behaviour): `PLUME_DB_ADMIN_USER` (plume_admin), `PLUME_DB_APP_USER` (plume_app), `PLUME_DB_SSLMODE` (prefer; use `require` when hosted). The first connection is retried ~5 times over ~10 s so a scale-to-zero database can wake up. Caveat: the migrations create and `GRANT` to a role literally named `plume_app`, so a different `PLUME_DB_APP_USER` must already exist with equivalent grants (`ingest migrate` warns).
 
 ## Run a backfill

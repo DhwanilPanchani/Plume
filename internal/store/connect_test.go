@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,36 @@ func TestDefaultBackoffIsAShortBoundedWait(t *testing.T) {
 	}
 	if len(connectBackoff)+1 < 4 || total < 8*time.Second || total > 15*time.Second {
 		t.Fatalf("want a handful of attempts over ~10-15 s, got %d attempts over %v", len(connectBackoff)+1, total)
+	}
+}
+
+func TestRetryLogsEachFailedAttemptWithoutErrorText(t *testing.T) {
+	fastBackoff(t, 4)
+	var lines []string
+	old := connectLog
+	connectLog = func(f string, a ...any) { lines = append(lines, fmt.Sprintf(f, a...)) }
+	defer func() { connectLog = old }()
+	secret := &pgconn.PgError{Code: "57P03", Message: "host=ep-secret.example user=svc password=hunter2"}
+	calls := 0
+	_, _ = retryConnect(context.Background(), func() (int, error) {
+		calls++
+		if calls < 3 {
+			return 0, secret
+		}
+		return 1, nil
+	})
+	if len(lines) != 2 || lines[0] != "db connect attempt 1/5 failed; retrying in 1ms" || lines[1] != "db connect attempt 2/5 failed; retrying in 1ms" {
+		t.Fatalf("log lines: %q", lines)
+	}
+	for _, l := range lines {
+		if strings.Contains(l, "secret") || strings.Contains(l, "hunter2") || strings.Contains(l, "svc") {
+			t.Fatalf("log line leaks error text: %q", l)
+		}
+	}
+	lines = nil
+	_, _ = retryConnect(context.Background(), func() (int, error) { return 1, nil })
+	if len(lines) != 0 {
+		t.Fatalf("a first-try success must log nothing, got %q", lines)
 	}
 }
 

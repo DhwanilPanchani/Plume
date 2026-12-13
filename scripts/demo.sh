@@ -10,6 +10,7 @@
 #   scripts/demo.sh capture    same, then run the Playwright capture into outputs/demo/ and exit
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
+source scripts/localpg.sh   # the demo ALWAYS uses the local Postgres (archived window), whatever .env points at
 MODE="${1:-run}"; RUN="$ROOT/data/demo"; mkdir -p "$RUN"
 API=127.0.0.1:8090; LLM=127.0.0.1:8099; WEB=4173
 pids=()

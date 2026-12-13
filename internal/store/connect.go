@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -30,6 +31,9 @@ func retryable(err error) bool {
 	return !errors.As(err, &pce) && !errors.Is(err, context.Canceled)
 }
 
+// connectLog reports each failed attempt (stderr). It never includes the error text: pgx errors can name the host and user.
+var connectLog = func(format string, a ...any) { fmt.Fprintf(os.Stderr, format+"\n", a...) }
+
 func retryConnect[T any](ctx context.Context, op func() (T, error)) (T, error) {
 	var zero T
 	attempts := len(connectBackoff) + 1
@@ -45,6 +49,7 @@ func retryConnect[T any](ctx context.Context, op func() (T, error)) (T, error) {
 		if i == attempts-1 {
 			break
 		}
+		connectLog("db connect attempt %d/%d failed; retrying in %s", i+1, attempts, connectBackoff[i])
 		select {
 		case <-time.After(connectBackoff[i]):
 		case <-ctx.Done():

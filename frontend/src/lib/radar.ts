@@ -5,6 +5,7 @@
 // Rule that shapes all of it: the data is only ever REAL frames. Playback crossfades the *rendered opacity* of the previous and next
 // real frame; no smoke or wind value is blended, interpolated or synthesised (each frame advects its own particles with its own field).
 import { _request } from './api'
+import { apiTarget, apiUrl as apiPath } from './config'
 
 export interface Bounds { west: number; south: number; east: number; north: number }
 export interface RadarFrameInfo { time: string; smoke: string; wind: string; lead_h: number; run: string }
@@ -199,16 +200,16 @@ export interface Loaders {
   smoke(url: string): Promise<ImageBitmap>
   wind(url: string): Promise<WindGrid>
 }
-const apiUrl = (kind: 'smoke' | 'wind', time: string) => `/api/v1/raster/${kind}/${time}`
+const apiUrl = (kind: 'smoke' | 'wind', time: string) => apiPath(`/v1/raster/${kind}/${time}`)
 
 export const defaultLoaders: Loaders = {
   async smoke(url) {
-    const r = await fetch(url)
+    const r = await fetch(url, { headers: apiTarget.headers })
     if (!r.ok) throw new Error(`smoke frame HTTP ${r.status}`)
     return createImageBitmap(await r.blob())
   },
   async wind(url) {
-    const r = await fetch(url)
+    const r = await fetch(url, { headers: apiTarget.headers })
     if (!r.ok) throw new Error(`wind frame HTTP ${r.status}`)
     return parseWind(await r.json())
   },

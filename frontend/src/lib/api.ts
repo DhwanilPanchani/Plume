@@ -1,4 +1,6 @@
-// Thin client for the Plume Go API (bin/api) through the dev server's /api proxy, which attaches the tenant key.
+// Thin client for the Plume Go API (bin/api). Locally: through the dev server's /api proxy, which attaches the tenant key.
+// Hosted build: straight to VITE_API_BASE_URL with the public demo key (see config.ts).
+import { apiTarget, apiUrl } from './config'
 
 export interface Site {
   id: number
@@ -48,7 +50,7 @@ export class ApiError extends Error {
 async function get<T>(path: string, signal?: AbortSignal, body?: unknown): Promise<T> {
   let res: Response
   try {
-    res = await fetch(`/api${path}`, body === undefined ? { headers: { Accept: 'application/json' }, signal } : { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })
+    res = await fetch(apiUrl(path), body === undefined ? { headers: { Accept: 'application/json', ...apiTarget.headers }, signal } : { method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json', ...apiTarget.headers }, body: JSON.stringify(body), signal })
   } catch (e) {
     if ((e as Error).name === 'AbortError') throw e
     throw new ApiError('unreachable', 'Could not reach the Plume API.')
